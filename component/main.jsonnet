@@ -1,4 +1,5 @@
 // main template for certificates
+local common = import 'common.libsonnet';
 local cert = import 'lib/cert-manager.libsonnet';
 local com = import 'lib/commodore.libjsonnet';
 local kap = import 'lib/kapitan.libjsonnet';
@@ -49,11 +50,7 @@ local secrets = com.generateResources(
   })
 );
 
-local namespacedName(name) = {
-  local namespaced = std.splitLimit(name, '/', 1),
-  namespace: if std.length(namespaced) > 1 then namespaced[0] else params.namespace,
-  name: if std.length(namespaced) > 1 then namespaced[1] else namespaced[0],
-};
+local namespacedName = common.namespacedName;
 
 local certificates = com.generateResources(
   params.certificates,

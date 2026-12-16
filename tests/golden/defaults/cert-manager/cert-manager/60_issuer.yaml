@@ -8,3 +8,27 @@ metadata:
 spec:
   ca:
     secretName: ca-key-pair
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  labels:
+    name: letsencrypt-production
+  name: letsencrypt-production
+  namespace: team-a
+spec:
+  acme:
+    email: test@syn.tools
+    privateKeySecretRef:
+      name: letsencrypt-production
+    server: https://acme-v02.api.letsencrypt.org/directory
+    solvers:
+      - dns01:
+          acmeDNS:
+            accountSecretRef:
+              key: acmedns.json
+              name: acme-dns-team-client
+            host: acme-dns-api.example.com
+        selector:
+          dnsNames:
+            - team.example.com
