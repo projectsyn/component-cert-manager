@@ -22,8 +22,18 @@ parameters:
         fqdns:
           - example.com
           - '*.apps.example.com'
+      team-a/acme-dns-team:
+        api:
+          endpoint: acme-dns-api.example.com
+          username: acme-dns
+          password: ?{vaultkv:${cluster:tenant}/${cluster:name}/cert-manager/acme-dns-register-password}
+        fqdns:
+          - team.example.com
 
     issuers:
+      team-a/letsencrypt-production:
+        acmeClientRefs:
+          - team-a/acme-dns-team
       mesh-system/ca-issuer:
         spec:
           ca:

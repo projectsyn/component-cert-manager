@@ -7,7 +7,10 @@ The mechanism consists of two parts: registration and checking.
 
 == Registration
 
-To register a client, the component creates a Kubernetes `Job` in the cert-manager namespace (component parameter `namespace`).
+To register a client, the component creates a Kubernetes `Job` in the namespace of the client.
+The namespace of the client comes from the key of the client in parameter `acmeClients` (format `<namespace>/<name>`).
+If the key has no namespace, the namespace of the client is the cert-manager namespace (component parameter `namespace`).
+See xref:references/parameters.adoc#_acmeclients[`acmeClients`] for details.
 The Job runs a shell script which registers a new client on the configured acme-dns instance (parameter `acmeClients.<CLIENT_NAME>.api.endpoint`).
 If parameters `acmeClients.<CLIENT_NAME>.api.username` and `acmeClients.<CLIENT_NAME>.api.password` are provided, the job registers a new client using HTTP basic authentication.
 

@@ -137,3 +137,143 @@ metadata:
     name: acme-dns-scripts
   name: acme-dns-scripts
   namespace: syn-cert-manager
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    name: acme-dns
+  name: acme-dns
+  namespace: team-a
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    name: acme-dns-secret-editor
+  name: acme-dns-secret-editor
+  namespace: team-a
+rules:
+  - apiGroups:
+      - ''
+    resources:
+      - secrets
+    verbs:
+      - create
+      - patch
+      - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    name: acme-dns-secret-editor
+  name: acme-dns-secret-editor
+  namespace: team-a
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: acme-dns-secret-editor
+subjects:
+  - kind: ServiceAccount
+    name: acme-dns
+    namespace: team-a
+---
+apiVersion: v1
+data:
+  check.sh: |
+    #!/bin/sh
+
+    set -e
+
+    # Extract acme-dns client config from mounted secret file with `jq` and inject
+    # as variables into the script environment with `eval`.
+    username=
+    password=
+    subdomain=
+    acmedns_config=$(jq -r --argjson fqdns "${ACME_DNS_FQDNS}" '
+        .[$fqdns[0]]
+        | "username=\(.username) password=\(.password) subdomain=\(.subdomain)"
+      ' "${CONFIG_PATH}/acmedns.json")
+    # This overrides the empty variables declared above
+    eval "${acmedns_config}"
+
+    response=$(
+      curl \
+        -s \
+        -o /dev/null \
+        -w '%{http_code}' \
+        -H"X-Api-User: ${username}" \
+        -H"X-Api-Key: ${password}" \
+        -d '{
+          "subdomain": "'"${subdomain}"'",
+          "txt": "___self___verify___client___credentials____"
+        }' "${ACME_DNS_API}"/update
+    )
+
+    reregister=
+    if [ "${response}" = "401" ]; then
+      echo "HTTP Unauthorized when trying to update record... trying reregistration"
+      reregister="yes"
+    else
+      echo "ACME-DNS check response code: ${response}"
+    fi
+
+    if [ -n "${reregister}" ]; then
+      "${SCRIPTS_PATH}/register.sh" force
+    fi
+  register.sh: |
+    #!/bin/sh
+
+    set -e
+
+    readonly force_register="${1}"
+    readonly client_creds_file="${CONFIG_PATH}/acmedns.json"
+
+    reg_auth_args=
+    if [ -n "${REG_USERNAME}" ]; then
+      reg_auth_args="-u${REG_USERNAME}:${REG_PASSWORD}"
+    fi
+
+
+    if ! [ -f "${client_creds_file}" ] \
+      || [ -n "${force_register}" ]; then
+
+      reg=$(curl -XPOST "${reg_auth_args}" "${ACME_DNS_API}/register")
+      # Create acme-dns-client secret for provided domain names.
+      # Required format for acmedns.json in `stringData`:
+      # {
+      #   "example.com": { registration output },
+      #   "example.org": { registration output }
+      # }
+      # We create a partial secret here since we use server-side apply
+      client_secret=$(jq -n \
+        --argjson reg "${reg}" \
+        --argjson fqdns "${ACME_DNS_FQDNS}" \
+        --arg client_secret_name "${CLIENT_SECRET_NAME}" \
+        --arg namespace "${NAMESPACE}" \
+        '{
+          "apiVersion": "v1",
+          "kind": "Secret",
+          "metadata": {
+            "name": $client_secret_name,
+            "namespace": $namespace,
+          },
+          "stringData": {
+            "acmedns.json": (reduce $fqdns[] as $d ({}; . + { ($d): $reg })) | tojson
+          }
+        }')
+
+      echo "${client_secret}" >"${HOME}/secret.json"
+      # Use `kubectl apply --server-side=true` as the empty secret is created by
+      # ArgoCD with server-side apply.
+      kubectl apply --server-side=true -f "${HOME}/secret.json"
+    else
+      echo "Client credentials config '${client_creds_file}' already exists."
+    fi
+kind: ConfigMap
+metadata:
+  labels:
+    name: acme-dns-scripts
+  name: acme-dns-scripts
+  namespace: team-a

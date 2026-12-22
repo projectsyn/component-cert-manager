@@ -149,8 +149,25 @@ acmeClients:
     fqdns:
       - 'api.${cluster:name}.example.com'
       - '*.apps.${cluster:name}.example.com'
+  team-a/acme-dns-team: <2>
+    api:
+      endpoint: https://acme-dns-api.example.com
+      username: team-a-username
+      password: team-a-password
+    fqdns:
+      - 'team-a.example.com'
 ----
-<1> Name of the ACME client, referenced in `clusterIssuers.acmeClientRefs`.
+<1> Key of the ACME client, referenced in `cluster_issuers.<name>.acmeClientRefs`.
+The component creates the client in the namespace of cert-manager (parameter `namespace`).
+<2> Key of an ACME client with a namespace, referenced in `issuers.<name>.acmeClientRefs`.
+The component creates the client in namespace `team-a`.
+
+[IMPORTANT]
+====
+Each client does its own registration on acme-dns and gets its own subdomain.
+The CNAME record of an FQDN can point to only one subdomain.
+Thus don't use the same FQDN in more than one client.
+====
 
 
 == `solvers`
@@ -253,6 +270,12 @@ See the https://cert-manager.io/docs/concepts/issuer/[cert-manager documentation
 Follows the same convention as `clusterIssuers` for specifying the issuer, but uses namespaced names.
 ====
 
+[NOTE]
+====
+If an issuer uses `acmeClientRefs`, the ACME client must be in the namespace of the issuer.
+See xref:#_acmeclients[`acmeClients`].
+====
+
 === Example
 
 [source,yaml]
@@ -268,7 +291,12 @@ issuers:
     spec:
       ca:
         secretName: ca-key-pair
+  namespace-c/letsencrypt-production:
+    acmeClientRefs: <1>
+      - namespace-c/acme-dns-team-c
 ----
+<1> Full key of the ACME client in parameter `acmeClients`.
+The client must be in the same namespace as the issuer.
 
 
 == `secrets`

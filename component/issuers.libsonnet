@@ -1,4 +1,5 @@
 // main template for certificates
+local common = import 'common.libsonnet';
 local legacy = import 'legacy.libsonnet';
 local cert = import 'lib/cert-manager.libsonnet';
 local com = import 'lib/commodore.libjsonnet';
@@ -10,12 +11,7 @@ local inv = kap.inventory();
 local params = inv.parameters.cert_manager;
 local acmeClients = params.acmeClients + legacy.acmeClient;
 
-// namespacedName decodes a namespaced name into a namespace and name
-local namespacedName(string) = {
-  local namespaced = std.splitLimit(string, '/', 1),
-  namespace: if std.length(namespaced) > 1 then namespaced[0] else params.namespace,
-  name: if std.length(namespaced) > 1 then namespaced[1] else namespaced[0],
-};
+local namespacedName = common.namespacedName;
 
 // Let's Encrypt convenience
 local isLetsEncrypt(string) = std.any([
@@ -52,8 +48,16 @@ local patchSolverRefs(obj) = {
   },
 };
 
+// acmeClient gives the config of an acme client
+local acmeClient(client, issuerNamespace) =
+  assert std.objectHas(acmeClients, client) :
+         "Acme client `%s` isn't defined in parameter `acmeClients`." % client;
+  assert namespacedName(client).namespace == issuerNamespace :
+         'Acme client `%s` must be in namespace `%s` of the issuer that refers to it.' % [ client, issuerNamespace ];
+  acmeClients[client];
+
 // Merge solvers if acmeClientRefs are defined
-local patchAcmeClientRefs(obj) = {
+local patchAcmeClientRefs(obj, issuerNamespace) = {
   [if std.objectHas(obj, 'acmeClientRefs') then 'spec']: {
     acme: {
       solvers: [
@@ -62,20 +66,20 @@ local patchAcmeClientRefs(obj) = {
             acmeDNS: {
               accountSecretRef: {
                 key: 'acmedns.json',
-                name: '%s-client' % client,
+                name: '%s-client' % namespacedName(client).name,
               },
-              host: acmeClients[client].api.endpoint,
+              host: acmeClient(client, issuerNamespace).api.endpoint,
             },
           },
-          [if std.objectHas(acmeClients[client], 'fqdns') then 'selector']: {
+          [if std.objectHas(acmeClient(client, issuerNamespace), 'fqdns') then 'selector']: {
             dnsNames: [
               fqdn
-              for fqdn in acmeClients[client].fqdns
+              for fqdn in acmeClient(client, issuerNamespace).fqdns
             ],
           },
         }
         for client in obj.acmeClientRefs
-        if std.length(acmeClients[client]) > 0
+        if std.length(acmeClient(client, issuerNamespace)) > 0
       ],
     },
   },
@@ -89,11 +93,11 @@ local patchSpec(obj) = {
 };
 
 // Consecutively apply patches to result of previous apply.
-local process(obj, initManifest) = std.prune(std.foldl(
+local process(obj, initManifest, issuerNamespace) = std.prune(std.foldl(
   function(manifest, patch) manifest + com.makeMergeable(patch),
   [
     patchLetsEncrypt(initManifest.metadata.name),
-    patchAcmeClientRefs(obj),
+    patchAcmeClientRefs(obj, issuerNamespace),
     patchSolverRefs(obj),
     patchSpec(obj),
   ],
@@ -101,7 +105,7 @@ local process(obj, initManifest) = std.prune(std.foldl(
 ));
 
 local clusterIssuers = [
-  process(params.cluster_issuers[name], cert.clusterIssuer(name))
+  process(params.cluster_issuers[name], cert.clusterIssuer(name), params.namespace)
   for name in std.objectFields(params.cluster_issuers)
   if params.cluster_issuers[name] != null && std.length(params.cluster_issuers[name]) > 0
 ];
@@ -113,7 +117,8 @@ local issuers = [
       metadata+: {
         namespace: namespacedName(name).namespace,
       },
-    }
+    },
+    common.issuerNamespace(name)
   )
   for name in std.objectFields(params.issuers)
   if params.issuers[name] != null && std.length(params.issuers[name]) > 0
